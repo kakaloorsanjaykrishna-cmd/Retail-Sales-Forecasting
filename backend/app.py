@@ -21,3 +21,6 @@ def dashboard():
         "total_revenue": 150000,
         "total_profit": 35000
     })
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=5000)
