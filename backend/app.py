@@ -1,208 +1,310 @@
-from flask import Flask, jsonify
+from flask import Flask, jsonify, request
 from flask_cors import CORS
-
-from database import get_connection
-
-# ==========================
-# Import Blueprints
-# ==========================
-from routes.product_routes import product_bp
-from routes.sales_routes import sales_bp
-from routes.category_routes import category_bp
-from routes.store_routes import store_bp
-from routes.customer_routes import customer_bp
-from routes.predict_routes import predict_bp
-from routes.analytics_routes import analytics_bp
+import mysql.connector
+import joblib
+import numpy as np
 
 app = Flask(__name__)
 CORS(app)
 
-# ==========================
-# Register Blueprints
-# ==========================
-app.register_blueprint(product_bp)
-app.register_blueprint(sales_bp)
-app.register_blueprint(category_bp)
-app.register_blueprint(store_bp)
-app.register_blueprint(customer_bp)
-app.register_blueprint(predict_bp)
-app.register_blueprint(analytics_bp)
+# ======================================================
+# DATABASE CONNECTION
+# ======================================================
 
+def get_db_connection():
 
-# ==========================
-# Home API
-# ==========================
+    return mysql.connector.connect(
+        host="localhost",
+        user="root",
+        password="Sanjay@123",
+        database="retail_sales_db"
+    )
+
+# ======================================================
+# LOAD ML MODEL
+# ======================================================
+
+try:
+    model = joblib.load("models/sales_model.pkl")
+except:
+    model = None
+
+# ======================================================
+# HEALTH
+# ======================================================
+
 @app.route("/")
 def home():
+
     return jsonify({
-        "project": "Retail Sales Forecasting",
-        "version": "2.0",
-        "status": "Backend Running Successfully"
+        "message": "Retail Sales Forecasting API",
+        "status": "Running"
     })
 
+# ======================================================
+# DASHBOARD
+# ======================================================
 
-# ==========================
-# Health API
-# ==========================
-@app.route("/health")
-def health():
-    return jsonify({
-        "status": "OK",
-        "message": "API is healthy"
-    })
-
-
-# ==========================
-# Database Connection Test
-# ==========================
-@app.route("/test-db")
-def test_db():
-    try:
-        conn = get_connection()
-        cursor = conn.cursor()
-
-        cursor.execute("SELECT DATABASE();")
-        database = cursor.fetchone()[0]
-
-        cursor.close()
-        conn.close()
-
-        return jsonify({
-            "status": "Connected",
-            "database": database
-        })
-
-    except Exception as e:
-        return jsonify({
-            "status": "Failed",
-            "error": str(e)
-        }), 500
-
-
-# ==========================
-# Dashboard API
-# ==========================
 @app.route("/dashboard")
 def dashboard():
 
-    try:
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
 
-        conn = get_connection()
-        cursor = conn.cursor(dictionary=True)
+    cursor.execute("SELECT COUNT(*) total_products FROM products")
+    products = cursor.fetchone()["total_products"]
 
-        # Products
-        cursor.execute("SELECT COUNT(*) AS total_products FROM products")
-        total_products = cursor.fetchone()["total_products"]
+    cursor.execute("SELECT COUNT(*) total_customers FROM customers")
+    customers = cursor.fetchone()["total_customers"]
 
-        # Customers
-        cursor.execute("SELECT COUNT(*) AS total_customers FROM customers")
-        total_customers = cursor.fetchone()["total_customers"]
+    cursor.execute("SELECT COUNT(*) total_stores FROM stores")
+    stores = cursor.fetchone()["total_stores"]
 
-        # Stores
-        cursor.execute("SELECT COUNT(*) AS total_stores FROM stores")
-        total_stores = cursor.fetchone()["total_stores"]
+    cursor.execute("""
+        SELECT
+        COUNT(*) total_sales,
+        IFNULL(SUM(total_amount),0) total_revenue,
+        IFNULL(SUM(total_profit),0) total_profit
+        FROM sales
+    """)
 
-        # Sales
-        cursor.execute("SELECT COUNT(*) AS total_sales FROM sales")
-        total_sales = cursor.fetchone()["total_sales"]
+    stats = cursor.fetchone()
 
-        # Revenue
-        cursor.execute("""
-            SELECT IFNULL(SUM(total_amount),0) AS total_revenue
-            FROM sales
-        """)
-        total_revenue = cursor.fetchone()["total_revenue"]
-
-        # Profit
-        cursor.execute("""
-            SELECT IFNULL(SUM(total_profit),0) AS total_profit
-            FROM sales
-        """)
-        total_profit = cursor.fetchone()["total_profit"]
-
-        cursor.close()
-        conn.close()
-
-        return jsonify({
-            "total_products": total_products,
-            "total_customers": total_customers,
-            "total_stores": total_stores,
-            "total_sales": total_sales,
-            "total_revenue": float(total_revenue),
-            "total_profit": float(total_profit)
-        })
-
-    except Exception as e:
-        return jsonify({
-            "error": str(e)
-        }), 500
-
-
-# ==========================
-# API List
-# ==========================
-@app.route("/api")
-def api():
+    cursor.close()
+    conn.close()
 
     return jsonify({
 
-        "Retail Sales Forecasting API": {
-
-            "GET": [
-
-                "/",
-                "/health",
-                "/test-db",
-                "/dashboard",
-
-                "/products",
-                "/categories",
-                "/stores",
-                "/customers",
-                "/sales",
-
-                "/analytics/revenue",
-                "/analytics/category",
-                "/analytics/recent-sales"
-
-            ],
-
-            "POST": [
-
-                "/predict"
-
-            ]
-
-        }
+        "total_products": products,
+        "total_customers": customers,
+        "total_stores": stores,
+        "total_sales": stats["total_sales"],
+        "total_revenue": float(stats["total_revenue"]),
+        "total_profit": float(stats["total_profit"])
 
     })
 
+# ======================================================
+# PRODUCTS
+# ======================================================
 
-# ==========================
-# Error Handling
-# ==========================
-@app.errorhandler(404)
-def not_found(error):
+@app.route("/products")
+def products():
+
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("""
+
+        SELECT
+            p.product_id,
+            p.product_name,
+            c.category_name,
+            p.price,
+            p.cost_price,
+            p.stock
+        FROM products p
+        JOIN categories c
+        ON p.category_id=c.category_id
+
+    """)
+
+    data = cursor.fetchall()
+
+    cursor.close()
+    conn.close()
+
+    return jsonify(data)
+
+# ======================================================
+# STORES
+# ======================================================
+
+@app.route("/stores")
+def stores():
+
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("SELECT * FROM stores")
+
+    data = cursor.fetchall()
+
+    cursor.close()
+    conn.close()
+
+    return jsonify(data)
+
+# ======================================================
+# CUSTOMERS
+# ======================================================
+
+@app.route("/customers")
+def customers():
+
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("SELECT * FROM customers")
+
+    data = cursor.fetchall()
+
+    cursor.close()
+    conn.close()
+
+    return jsonify(data)
+
+# ======================================================
+# SALES
+# ======================================================
+
+@app.route("/sales")
+def sales():
+
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("""
+
+        SELECT
+
+            s.sale_id,
+            p.product_name,
+            p.price AS unit_price,
+            s.total_amount,
+            s.total_profit,
+            s.sale_date
+
+        FROM sales s
+
+        JOIN products p
+            ON s.product_id = p.product_id
+
+        ORDER BY s.sale_date DESC
+
+    """)
+
+    data = cursor.fetchall()
+
+    cursor.close()
+    conn.close()
+
+    return jsonify(data)
+
+# ======================================================
+# REVENUE ANALYTICS
+# ======================================================
+
+@app.route("/analytics/revenue")
+def revenue():
+
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("""
+
+        SELECT
+
+        DATE(sale_date) date,
+
+        SUM(total_amount) revenue
+
+        FROM sales
+
+        GROUP BY DATE(sale_date)
+
+        ORDER BY DATE(sale_date)
+
+    """)
+
+    data = cursor.fetchall()
+
+    cursor.close()
+    conn.close()
+
+    return jsonify(data)
+
+# ======================================================
+# CATEGORY ANALYTICS
+# ======================================================
+
+@app.route("/analytics/category")
+def category():
+
+    conn = get_db_connection()
+    cursor = conn.cursor(dictionary=True)
+
+    cursor.execute("""
+
+        SELECT
+
+        c.category_name,
+
+        COUNT(*) total_products
+
+        FROM products p
+
+        JOIN categories c
+
+        ON p.category_id=c.category_id
+
+        GROUP BY c.category_name
+
+    """)
+
+    data = cursor.fetchall()
+
+    cursor.close()
+    conn.close()
+
+    return jsonify(data)
+
+# ======================================================
+# AI PREDICTION
+# ======================================================
+
+@app.route("/predict", methods=["POST"])
+def predict():
+
+    if model is None:
+
+        return jsonify({
+
+            "error":"Model not found"
+
+        }),500
+
+    data=request.json
+
+    features=np.array([[
+
+        data["product_id"],
+        data["store_id"],
+        data["quantity"],
+        data["unit_price"],
+        data["discount"],
+        data["promotion"],
+        data["holiday"],
+        data["month"],
+        data["day_of_week"]
+
+    ]])
+
+    prediction=model.predict(features)[0]
 
     return jsonify({
 
-        "error": "Route Not Found"
+        "predicted_sales":round(float(prediction),2)
 
-    }), 404
+    })
 
+# ======================================================
+# RUN
+# ======================================================
 
-@app.errorhandler(500)
-def internal_server(error):
+if __name__=="__main__":
 
-    return jsonify({
-
-        "error": "Internal Server Error"
-
-    }), 500
-
-
-# ==========================
-# Run Flask
-# ==========================
-if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(
+        debug=True,
+        port=5000
+    )
