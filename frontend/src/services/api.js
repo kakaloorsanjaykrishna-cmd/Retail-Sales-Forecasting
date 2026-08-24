@@ -1,7 +1,7 @@
 import axios from "axios";
 
 const API = axios.create({
-  baseURL: "http://127.0.0.1:5000",
+  baseURL: "https://retail-sales-forecasting-1-7jir.onrender.com",
 });
 
 export default API;
